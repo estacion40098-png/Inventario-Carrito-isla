@@ -8,6 +8,12 @@
 <meta name="apple-mobile-web-app-title" content="Carrito Pronto">
 <title>Gestión Carrito Pronto</title>
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script>
+  // iPhone no trae lector de códigos de barras en el navegador: se instala uno (zxing-cpp en WebAssembly, mucho más
+  // certero que el de html5-qrcode). Android/Chrome ya trae el suyo y no se toca.
+  window.lectorListo = ('BarcodeDetector' in window) ? Promise.resolve()
+    : import('https://cdn.jsdelivr.net/npm/barcode-detector@3.2.3/polyfill/+esm').catch(() => {});
+</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jsbarcode/3.11.6/JsBarcode.all.min.js"></script>
 <style>
   :root { --rojo:#e30613; --rojo2:#fdeceb; --error:#b00020; --verde:#2e7d32; --gris:#666; --borde:#d6dbe4; --fondo:#f4f6fa; }
@@ -127,6 +133,7 @@
       <p class="sub" id="movAyuda"></p>
       <div id="lector" class="oculto"></div>
       <button class="btn" id="btnEscanear" type="button">📷 Escanear código</button>
+      <label class="btn sec" style="display:block;text-align:center;cursor:pointer;margin-top:8px">📸 Foto del código<input id="fotoMov" type="file" accept="image/*" capture="environment" style="display:none"></label>
       <input id="codManual" style="margin-top:10px" placeholder="o escribe el código / nombre">
       <div id="sugerencias"></div>
     </div>
@@ -179,6 +186,7 @@
       <p class="sub">Escanea o escribe el producto: te dice su precio y si tiene promo 2x activa.</p>
       <div id="lectorPrecio" class="oculto"></div>
       <button class="btn" id="btnEscanearPrecio" type="button">📷 Escanear código</button>
+      <label class="btn sec" style="display:block;text-align:center;cursor:pointer;margin-top:8px">📸 Foto del código<input id="fotoPrecio" type="file" accept="image/*" capture="environment" style="display:none"></label>
       <input id="precioBuscar" style="margin-top:10px" placeholder="o escribe el código / nombre">
       <div id="precioMsg"></div>
       <ul class="lista" id="precioSug"></ul>
@@ -249,6 +257,7 @@
       <div id="conteoPacks"></div>
       <div id="lectorConteo" class="oculto"></div>
       <button class="btn" id="btnEscanearConteo" type="button">📷 Escanear producto</button>
+      <label class="btn sec" style="display:block;text-align:center;cursor:pointer;margin-top:8px">📸 Foto del código<input id="fotoConteo" type="file" accept="image/*" capture="environment" style="display:none"></label>
       <div id="pedirCant" class="oculto" style="margin-top:10px;padding:12px;border:2px solid #e30613;border-radius:12px">
         <div id="pcProd" style="font-weight:700"></div>
         <label for="pcNum">¿Cuántas unidades hay en la isla?</label>
@@ -582,14 +591,51 @@
   }
 
   // ---------- escáner ----------
+  // iPhone entrega video de baja resolución y las barras finas no se leen: se pide HD + enfoque continuo
+  // y una zona de lectura ancha. Si aun así cuesta, está el botón "Foto del código" (cámara nativa).
+  function opcionesLector() {
+    return { fps: 15, aspectRatio: 1.7778,
+      qrbox: (w, h) => ({ width: Math.floor(w * 0.95), height: Math.max(80, Math.floor(Math.min(h, w) * 0.5)) }),
+      videoConstraints: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 }, advanced: [{ focusMode: 'continuous' }] } };
+  }
+  /** Lee un código de barras desde una foto (cámara normal del teléfono). Devuelve el código o lanza error. */
+  async function leerFoto(file) {
+    if (typeof Html5Qrcode === 'undefined') throw new Error('No cargó el lector de códigos.');
+    let d = document.getElementById('lectorFoto');
+    if (!d) { d = document.createElement('div'); d.id = 'lectorFoto'; d.style.display = 'none'; document.body.appendChild(d); }
+    await window.lectorListo;
+    if ('BarcodeDetector' in window) { // lector fuerte (nativo o zxing-cpp)
+      try {
+        const bd = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'] });
+        const r = await bd.detect(await createImageBitmap(file));
+        if (r.length) return r[0].rawValue;
+      } catch (e) { /* sigue con el lector de respaldo */ }
+    }
+    const F = Html5QrcodeSupportedFormats;
+    const l = new Html5Qrcode('lectorFoto', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128], verbose: false });
+    try { return await l.scanFile(file, false); }
+    catch (e) { throw new Error('No pude leer el código en la foto. Sácala más cerca, derecha y con buena luz.'); }
+    finally { try { l.clear(); } catch (e) {} }
+  }
+  /** Conecta un botón "Foto del código" (input file oculto) con lo que hay que hacer con el código leído. */
+  function botonFoto(idInput, idMsg, alLeer) {
+    $(idInput).addEventListener('change', async e => {
+      const f = e.target.files && e.target.files[0]; e.target.value = '';
+      if (!f) return;
+      aviso(idMsg, 'info', 'Leyendo la foto…');
+      try { const cod = await leerFoto(f); aviso(idMsg); if (navigator.vibrate) navigator.vibrate(80); alLeer(cod); }
+      catch (er) { aviso(idMsg, 'error', er.message); }
+    });
+  }
   async function iniciarLector() {
     if (typeof Html5Qrcode === 'undefined') return aviso('movMsg', 'error', 'No cargó el lector de códigos. Revisa internet o escribe el código.');
     $('lector').classList.remove('oculto');
     $('btnEscanear').textContent = 'Detener cámara';
     const F = Html5QrcodeSupportedFormats;
-    lector = new Html5Qrcode('lector', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128], verbose: false });
+    await window.lectorListo;
+    lector = new Html5Qrcode('lector', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128], verbose: false, experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
     try {
-      await lector.start({ facingMode: 'environment' }, { fps: 10, qrbox: (w, h) => ({ width: Math.floor(w * 0.85), height: Math.floor(Math.min(h, w) * 0.45) }) },
+      await lector.start({ facingMode: 'environment' }, opcionesLector(),
         codigo => { if (navigator.vibrate) navigator.vibrate(80); detenerLector(); procesarCodigo(codigo); }, () => {});
     } catch (e) {
       detenerLector();
@@ -674,9 +720,10 @@
     if (typeof Html5Qrcode === 'undefined') return aviso('precioMsg', 'error', 'No cargó el lector de códigos. Escribe el código o el nombre.');
     $('lectorPrecio').classList.remove('oculto'); $('btnEscanearPrecio').textContent = 'Detener cámara';
     const F = Html5QrcodeSupportedFormats;
-    lectorP = new Html5Qrcode('lectorPrecio', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128], verbose: false });
+    await window.lectorListo;
+    lectorP = new Html5Qrcode('lectorPrecio', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128], verbose: false, experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
     try {
-      await lectorP.start({ facingMode: 'environment' }, { fps: 10, qrbox: (w, h) => ({ width: Math.floor(w * 0.85), height: Math.floor(Math.min(h, w) * 0.45) }) },
+      await lectorP.start({ facingMode: 'environment' }, opcionesLector(),
         cod => { if (navigator.vibrate) navigator.vibrate(80); detenerLectorPrecio(); buscarPrecio(cod); }, () => {});
     } catch (e) { detenerLectorPrecio(); aviso('precioMsg', 'error', 'No se pudo abrir la cámara. Dale permiso o escribe el código.'); }
   }
@@ -685,6 +732,9 @@
     $('lectorPrecio').classList.add('oculto'); $('btnEscanearPrecio').textContent = '📷 Escanear código';
   }
   $('btnEscanearPrecio').addEventListener('click', () => lectorP ? detenerLectorPrecio() : iniciarLectorPrecio());
+  botonFoto('fotoMov', 'movMsg', cod => procesarCodigo(cod));
+  botonFoto('fotoPrecio', 'precioMsg', cod => buscarPrecio(cod));
+  botonFoto('fotoConteo', 'conteoMsg', cod => enfocarConteo(cod));
   $('codManual').addEventListener('input', e => {
     const t = sinTilde(e.target.value.trim());
     if (t.length < 2 || /^\d+$/.test(t)) { $('sugerencias').innerHTML = ''; return; }
@@ -1072,9 +1122,10 @@
     if (typeof Html5Qrcode === 'undefined') return aviso('conteoMsg', 'error', 'No cargó el lector de códigos. Busca el producto por nombre.');
     $('lectorConteo').classList.remove('oculto'); $('btnEscanearConteo').textContent = 'Detener cámara';
     const F = Html5QrcodeSupportedFormats;
-    lectorC = new Html5Qrcode('lectorConteo', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128], verbose: false });
+    await window.lectorListo;
+    lectorC = new Html5Qrcode('lectorConteo', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128], verbose: false, experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
     try {
-      await lectorC.start({ facingMode: 'environment' }, { fps: 10, qrbox: (w, h) => ({ width: Math.floor(w * 0.85), height: Math.floor(Math.min(h, w) * 0.45) }) },
+      await lectorC.start({ facingMode: 'environment' }, opcionesLector(),
         cod => { if (navigator.vibrate) navigator.vibrate(80); detenerLectorConteo(); enfocarConteo(cod); }, () => {});
     } catch (e) { detenerLectorConteo(); aviso('conteoMsg', 'error', 'No se pudo abrir la cámara. Dale permiso o busca por nombre.'); }
   }
