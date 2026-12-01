@@ -172,6 +172,20 @@
     </div>
   </section>
 
+  <!-- CONSULTA DE PRECIO (todos los usuarios) -->
+  <section id="v-precios" class="oculto">
+    <div class="tarjeta">
+      <div class="titulo">Consultar precio</div>
+      <p class="sub">Escanea o escribe el producto: te dice su precio y si tiene promo 2x activa.</p>
+      <div id="lectorPrecio" class="oculto"></div>
+      <button class="btn" id="btnEscanearPrecio" type="button">📷 Escanear código</button>
+      <input id="precioBuscar" style="margin-top:10px" placeholder="o escribe el código / nombre">
+      <div id="precioMsg"></div>
+      <ul class="lista" id="precioSug"></ul>
+    </div>
+    <div class="tarjeta oculto" id="precioRes"></div>
+  </section>
+
   <!-- VENTAS -->
   <section id="v-ventas" class="oculto">
     <div class="tarjeta">
@@ -329,6 +343,7 @@
   const PERMISOS = { RECEPCION: 'Recibir mercadería', TRASLADO: 'Trasladar a la isla', VENTA: 'Descontar ventas', SALDOS: 'Ver saldos', CONTEO: 'Cuadrar la isla', TICKET: 'Vender (tickets)' };
   const VISTAS = [
     { id: 'vender', txt: 'Vender', permiso: 'TICKET' },
+    { id: 'precios', txt: 'Precios', todos: true },
     { id: 'recibir', txt: 'Recibir', permiso: 'RECEPCION' },
     { id: 'trasladar', txt: 'A isla', permiso: 'TRASLADO' },
     { id: 'ventas', txt: 'Ventas', permiso: 'VENTA' },
@@ -413,13 +428,14 @@
   }
 
   // ---------- navegación ----------
-  const SECCIONES = ['conexion', 'login', 'mov', 'ventas', 'saldos', 'conteo', 'concilia', 'usuarios'];
+  const SECCIONES = ['conexion', 'login', 'mov', 'precios', 'ventas', 'saldos', 'conteo', 'concilia', 'usuarios'];
   function mostrar(vista) {
     SECCIONES.forEach(v => $('v-' + v).classList.add('oculto'));
     detenerLector();
     $('ticket').classList.add('oculto');
     $('misTickets').classList.add('oculto');
     detenerLectorConteo();
+    detenerLectorPrecio();
     if (vista === 'vender') { modo = 'TICKET'; vista = 'mov'; }
     else if (vista === 'recibir') { modo = 'RECEPCION'; vista = 'mov'; }
     else if (vista === 'trasladar') { modo = 'TRASLADO'; vista = 'mov'; }
@@ -431,6 +447,7 @@
     if (vista === 'conteo') abrirConteo();
     if (vista === 'usuarios') { limpiarFormUsu(); cargarUsuarios(); }
     if (vista === 'concilia') cargarConcilia();
+    if (vista === 'precios') { $('precioBuscar').value = ''; $('precioSug').innerHTML = ''; aviso('precioMsg'); cargarCatalogo().catch(() => {}); }
   }
 
   // ---------- conciliar con Fuel ----------
@@ -492,7 +509,7 @@
     catch (er) { aviso('cMsg', 'error', er.message); b.disabled = false; }
   });
   function armarMenu() {
-    const vis = VISTAS.filter(v => v.admin ? yo.rol === 'ADMIN' : puede(v.permiso));
+    const vis = VISTAS.filter(v => v.todos || (v.admin ? yo.rol === 'ADMIN' : puede(v.permiso)));
     $('menu').innerHTML = vis.map(v => '<button type="button" data-vista="' + v.id + '">' + v.txt + '</button>').join('');
     $('menu').querySelectorAll('button').forEach(b => b.addEventListener('click', () => mostrar(b.dataset.vista)));
     $('menu').classList.remove('oculto');
@@ -598,6 +615,76 @@
     abrirDesconocido(cod);
   }
   $('codManual').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.value.trim()) procesarCodigo(e.target.value); });
+
+  // ---------- consulta de precio (atendedores) ----------
+  let lectorP = null;
+  const mismoCodigo = (a, b) => a === b || (/^\d+$/.test(a) && /^\d+$/.test(b) && a.replace(/^0+/, '') === b.replace(/^0+/, ''));
+  function mostrarPrecio(p) {
+    $('precioSug').innerHTML = ''; aviso('precioMsg');
+    let html;
+    if (p.pack) { // escanearon / buscaron el código de la promo
+      const sabores = p.skus.map(s => catalogo.find(x => x.sku === s)).filter(Boolean);
+      html = '<div class="titulo">' + esc(p.descripcion) + '</div>' +
+        '<div style="font-size:34px;font-weight:800;color:var(--rojo);margin:6px 0">' + (p.precio ? pesos(p.precio) : 'Precio por definir') + '</div>' +
+        '<div class="sub">Código de la promo: <b>' + esc(p.sku) + '</b> · ' + p.unidades + ' unidades a elección</div>' +
+        '<div class="sub" style="margin-top:8px">Sirven: ' + sabores.map(x => esc(x.descripcion)).join(' · ') + '</div>';
+    } else {
+      const promos = catalogo.filter(k => k.pack && k.skus.indexOf(p.sku) >= 0);
+      html = '<div style="text-align:center">' + (fotoApp(p.sku) || foto(p.ean)).replace('class="foto"', 'class="fotoGrande"') + '</div>' +
+        '<div class="titulo">' + esc(p.descripcion) + '</div>' +
+        '<div style="font-size:34px;font-weight:800;margin:6px 0">' + (p.precio ? pesos(p.precio) : 'Sin precio') + '</div>' +
+        '<div class="sub">Código: ' + esc(tieneEan(p) ? p.ean : p.sku) + '</div>' +
+        (promos.length ? promos.map(k => {
+          const ahorro = p.precio && k.precio ? p.precio * k.unidades - k.precio : 0;
+          const otros = k.skus.filter(s => s !== p.sku).map(s => catalogo.find(x => x.sku === s)).filter(Boolean);
+          return '<div class="aviso ok" style="font-size:16px"><b>🔥 PROMO ACTIVA: ' + esc(k.descripcion) + '</b><br>' +
+            '<span style="font-size:26px;font-weight:800">' + (k.precio ? pesos(k.precio) : 'precio por definir') + '</span>' +
+            (ahorro > 0 ? ' · el cliente ahorra <b>' + pesos(ahorro) + '</b>' : '') +
+            '<br>Código de la promo: <b>' + esc(k.sku) + '</b>' +
+            (otros.length ? '<br><span class="sub">Se puede combinar con: ' + otros.map(x => esc(x.descripcion)).join(' · ') + '</span>' : '') + '</div>';
+        }).join('') : '<div class="aviso info">Sin promo 2x para este producto.</div>');
+    }
+    $('precioRes').innerHTML = html; $('precioRes').classList.remove('oculto');
+  }
+  async function buscarPrecio(txt, reintento) {
+    txt = String(txt).trim(); if (!txt) return;
+    const p = catalogo.find(x => mismoCodigo(String(x.ean || ''), txt) || mismoCodigo(String(x.sku), txt));
+    if (p) { $('precioBuscar').value = ''; return mostrarPrecio(p); }
+    if (/^\d{6,}$/.test(txt)) {
+      if (!reintento) { try { aviso('precioMsg', 'info', 'Buscando…'); await cargarCatalogo(); return buscarPrecio(txt, true); } catch (e) {} }
+      $('precioRes').classList.add('oculto');
+      return aviso('precioMsg', 'error', 'El código ' + txt + ' no está en el carrito.');
+    }
+    sugerirPrecio();
+  }
+  function sugerirPrecio() {
+    const q = sinTilde($('precioBuscar').value.trim());
+    if (q.length < 2) { $('precioSug').innerHTML = ''; return; }
+    const res = catalogo.filter(x => sinTilde(x.descripcion).indexOf(q) >= 0).slice(0, 12);
+    $('precioSug').innerHTML = res.length ? res.map(x => '<li data-sku="' + esc(x.sku) + '" style="cursor:pointer">' + conFoto(x) +
+      ' <b>' + (x.precio ? pesos(x.precio) : '') + '</b></li>').join('') : '<li class="sub">No encontré productos con ese nombre.</li>';
+  }
+  $('precioBuscar').addEventListener('input', () => { if (!/^\d+$/.test($('precioBuscar').value.trim())) sugerirPrecio(); });
+  $('precioBuscar').addEventListener('keydown', e => { if (e.key === 'Enter') buscarPrecio(e.target.value); });
+  $('precioSug').addEventListener('click', e => {
+    const li = e.target.closest('li[data-sku]'); if (!li) return;
+    const p = catalogo.find(x => String(x.sku) === li.dataset.sku); if (p) { $('precioBuscar').value = ''; mostrarPrecio(p); }
+  });
+  async function iniciarLectorPrecio() {
+    if (typeof Html5Qrcode === 'undefined') return aviso('precioMsg', 'error', 'No cargó el lector de códigos. Escribe el código o el nombre.');
+    $('lectorPrecio').classList.remove('oculto'); $('btnEscanearPrecio').textContent = 'Detener cámara';
+    const F = Html5QrcodeSupportedFormats;
+    lectorP = new Html5Qrcode('lectorPrecio', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128], verbose: false });
+    try {
+      await lectorP.start({ facingMode: 'environment' }, { fps: 10, qrbox: (w, h) => ({ width: Math.floor(w * 0.85), height: Math.floor(Math.min(h, w) * 0.45) }) },
+        cod => { if (navigator.vibrate) navigator.vibrate(80); detenerLectorPrecio(); buscarPrecio(cod); }, () => {});
+    } catch (e) { detenerLectorPrecio(); aviso('precioMsg', 'error', 'No se pudo abrir la cámara. Dale permiso o escribe el código.'); }
+  }
+  function detenerLectorPrecio() {
+    if (lectorP) { const l = lectorP; lectorP = null; l.stop().catch(() => {}).finally(() => { try { l.clear(); } catch (e) {} }); }
+    $('lectorPrecio').classList.add('oculto'); $('btnEscanearPrecio').textContent = '📷 Escanear código';
+  }
+  $('btnEscanearPrecio').addEventListener('click', () => lectorP ? detenerLectorPrecio() : iniciarLectorPrecio());
   $('codManual').addEventListener('input', e => {
     const t = sinTilde(e.target.value.trim());
     if (t.length < 2 || /^\d+$/.test(t)) { $('sugerencias').innerHTML = ''; return; }
