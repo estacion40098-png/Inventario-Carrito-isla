@@ -769,8 +769,10 @@
     try {
       const j = await llamar('tickets', { fecha: $('tkFecha').value });
       $('tkTitulo').textContent = j.admin ? 'Todos los tickets del día' : 'Mis tickets de hoy';
-      $('tkResumen').innerHTML = '<div class="aviso info">' + j.tickets.length + ' tickets · ' + pesos(j.total) + ' · ' + j.conBoleta + ' con boleta de Fuel</div>';
-      $('tkLista').innerHTML = j.tickets.length ? j.tickets.map(t => '<li><div><b>N° ' + esc(t.numero) + '</b> · ' +
+      $('tkResumen').innerHTML = '<div class="aviso info">' + (j.vigentes != null ? j.vigentes : j.tickets.length) + ' tickets · ' + pesos(j.total) + ' · ' + j.conBoleta + ' con boleta de Fuel</div>';
+      $('tkLista').innerHTML = j.tickets.length ? j.tickets.map(t => t.anulado ? '<li style="opacity:.55"><div><s><b>N° ' + esc(t.numero) + '</b> · ' +
+        esc(new Date(t.fecha).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })) + ' · ' + (t.total !== '' ? pesos(t.total) : '') +
+        '</s></div><div class="sub" style="white-space:pre-line"><s>' + esc(t.detalle) + '</s></div><div class="sub"><b style="color:#757575">🗑 ELIMINADO</b> ' + esc(t.quienAnulo) + '</div></li>' : '<li><div><b>N° ' + esc(t.numero) + '</b> · ' +
         esc(new Date(t.fecha).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })) + (j.admin ? ' · ' + esc(t.vendedor) : '') +
         ' · <b>' + (t.total !== '' ? pesos(t.total) : 'sin precio') + '</b></div>' +
         '<div class="sub" style="white-space:pre-line">' + esc(t.detalle) + '</div>' +
