@@ -774,11 +774,25 @@
         esc(new Date(t.fecha).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })) + (j.admin ? ' · ' + esc(t.vendedor) : '') +
         ' · <b>' + (t.total !== '' ? pesos(t.total) : 'sin precio') + '</b></div>' +
         '<div class="sub" style="white-space:pre-line">' + esc(t.detalle) + '</div>' +
-        '<div class="sub">' + (t.boleta ? '<span style="color:#2e7d32">✓ Boleta ' + esc(t.boleta) + '</span>' : '<span style="color:#c62828">Sin boleta todavía</span>') + '</div></li>').join('')
+        '<div class="sub">' + (t.boleta ? '<span style="color:#2e7d32">✓ Boleta ' + esc(t.boleta) + '</span>' : '<span style="color:#c62828">Sin boleta todavía</span> <button type="button" class="btnAnular" data-n="' + esc(t.numero) +
+          '" style="margin-left:6px;padding:2px 8px;font-size:12px;background:#fff;color:#c62828;border:1px solid #c62828;border-radius:6px">🗑 Eliminar</button>') + '</div></li>').join('')
         : '<li class="sub">Sin tickets.</li>';
     } catch (e) { $('tkResumen').innerHTML = '<div class="aviso error">' + esc(e.message) + '</div>'; }
   }
   $('tkFecha').addEventListener('change', cargarTickets);
+  // Eliminar un ticket mal hecho (solo sin boleta): devuelve sus unidades al inventario.
+  $('tkLista').addEventListener('click', async ev => {
+    const b = ev.target.closest('.btnAnular');
+    if (!b) return;
+    const n = b.dataset.n;
+    if (!confirm('¿Eliminar el ticket N° ' + n + '?\nSolo si se hizo mal: sus unidades vuelven al inventario.')) return;
+    b.disabled = true; b.textContent = 'Eliminando…';
+    try {
+      const j = await llamar('anularTicket', { numero: n });
+      alert(j.mensaje || ('Ticket N° ' + n + ' eliminado.'));
+    } catch (e) { alert(e.message); }
+    cargarTickets();
+  });
 
   function mostrarTicket(t) {
     const f = new Date(t.fecha);
