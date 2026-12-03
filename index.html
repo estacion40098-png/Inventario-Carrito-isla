@@ -322,6 +322,7 @@
       <div class="checks"><label><input type="checkbox" id="uActivo" checked> Activo (si lo desmarcas, ya no puede ingresar)</label></div>
       <button class="btn" id="btnGuardarUsu" type="button">Guardar usuario</button>
       <button class="btn sec oculto" id="btnReiniciar" type="button">Reiniciar clave</button>
+      <button class="btn sec oculto" id="btnEliminarUsu" type="button" style="color:#c62828;border-color:#c62828">🗑 Eliminar usuario</button>
       <button class="btn sec oculto" id="btnNuevoUsu" type="button">Cancelar</button>
       <div id="uMsg"></div>
     </div>
@@ -1243,7 +1244,7 @@
     $('uPermisos').querySelectorAll('input').forEach(c => { c.checked = c.value !== 'VENTA'; });
     $('uActivo').checked = true;
     $('uPermisosCaja').classList.remove('oculto');
-    $('btnReiniciar').classList.add('oculto'); $('btnNuevoUsu').classList.add('oculto');
+    $('btnReiniciar').classList.add('oculto'); $('btnNuevoUsu').classList.add('oculto'); $('btnEliminarUsu').classList.add('oculto');
     aviso('uMsg');
   }
   function editarUsu(u) {
@@ -1255,6 +1256,7 @@
     $('uPermisosCaja').classList.toggle('oculto', u.rol === 'ADMIN');
     $('btnReiniciar').classList.toggle('oculto', !u.tieneClave);
     $('btnNuevoUsu').classList.remove('oculto');
+    $('btnEliminarUsu').classList.toggle('oculto', !!(yo && yo.rut === u.rut)); // no puede eliminarse a sí mismo
     aviso('uMsg');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
@@ -1288,6 +1290,13 @@
     const rut = $('uRut').value;
     if (!confirm('¿Reiniciar la clave? La persona creará una nueva la próxima vez que ingrese.')) return;
     try { const j = await llamar('reiniciarClave', { rut }); usuarios = j.usuarios; pintarUsuarios(); limpiarFormUsu(); aviso('uMsg', 'ok', '✓ Clave reiniciada.'); }
+    catch (e) { aviso('uMsg', 'error', e.message); }
+  });
+
+  $('btnEliminarUsu').addEventListener('click', async () => {
+    const rut = $('uRut').value, nombre = $('uNombre').value;
+    if (!confirm('¿Eliminar a ' + nombre + '?\nYa no podrá ingresar a la app. Sus tickets y movimientos se conservan.')) return;
+    try { const j = await llamar('eliminarUsuario', { rut }); usuarios = j.usuarios; pintarUsuarios(); limpiarFormUsu(); aviso('uMsg', 'ok', '✓ ' + nombre + ' eliminado.'); }
     catch (e) { aviso('uMsg', 'error', e.message); }
   });
 
