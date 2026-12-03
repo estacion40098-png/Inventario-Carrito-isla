@@ -819,13 +819,17 @@
   function abrirDesconocido(cod) {
     $('tarjetaProducto').classList.add('oculto');
     $('dCodigo').textContent = cod;
-    const sin = catalogo.filter(x => !tieneEan(x));
-    const valido = /^\d{8,14}$/.test(cod);
+    // Las promos 2x nunca llevan código de barras: no se ofrecen (antes una mala lectura las mostraba).
+    const sin = catalogo.filter(x => !tieneEan(x) && !x.pack);
+    const valido = /^\d{8,14}$/.test(cod) && window.codigoValido(cod);
+    // Vendedor sin permiso de recepción: no ve la lista, solo el aviso para volver a escanear.
+    [$('dProducto'), $('dProducto').previousElementSibling].forEach(e => e.classList.toggle('oculto', !puede('RECEPCION')));
+    $('btnAsignar').classList.toggle('oculto', !puede('RECEPCION'));
     $('dProducto').innerHTML = sin.length
       ? sin.map(x => '<option value="' + esc(x.sku) + '">' + esc(x.descripcion) + '</option>').join('')
       : '<option value="">(todos los productos ya tienen código)</option>';
     $('btnAsignar').disabled = !sin.length || !valido || !puede('RECEPCION');
-    aviso('dMsg', 'info', !valido ? 'No es un código de barras válido. Revisa lo que escribiste.' : !puede('RECEPCION') ? 'Solo quien recibe mercadería puede asignar códigos.' : '');
+    aviso('dMsg', 'info', !valido ? 'El código se leyó mal. Vuelve a escanear o escríbelo a mano.' : !puede('RECEPCION') ? 'No reconocí este código. Vuelve a escanear con las barras rectas, o busca el producto por nombre.' : '');
     $('tarjetaDesconocido').classList.remove('oculto');
   }
   $('btnCancelarDesc').addEventListener('click', cerrarProducto);
