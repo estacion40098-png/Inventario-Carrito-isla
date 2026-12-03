@@ -18,6 +18,38 @@
     qrbox: (w, h) => ({ width: Math.floor(w * 0.9), height: Math.floor(Math.min(h, w) * 0.5) }),
     videoConstraints: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 }, advanced: [{ focusMode: 'continuous' }] }
   };
+  // Descarta lecturas falsas: un EAN/UPC trae un dígito verificador; si no cuadra, se sigue leyendo.
+  window.codigoValido = c => {
+    c = String(c || '').trim();
+    if (!/^\d+$/.test(c)) return c.length >= 4;
+    if ([8, 12, 13, 14].indexOf(c.length) < 0) return c.length >= 6;
+    const d = c.split('').map(Number), v = d.pop();
+    const suma = d.reverse().reduce((a, x, i) => a + x * (i % 2 === 0 ? 3 : 1), 0);
+    return (10 - suma % 10) % 10 === v;
+  };
+  // Pitido corto al leer (en iPhone no hay vibración): el vendedor sabe al tiro que tomó el código.
+  window.pitido = () => {
+    try {
+      const A = window.AudioContext || window.webkitAudioContext; if (!A) return;
+      const ctx = window._ctxPitido || (window._ctxPitido = new A());
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = 1500; g.gain.value = 0.15; o.connect(g); g.connect(ctx.destination);
+      o.start(); o.stop(ctx.currentTime + 0.09);
+    } catch (e) {}
+    if (navigator.vibrate) navigator.vibrate(80);
+  };
+  // Si la cámara lo permite: un poco de zoom (así no hay que acercar tanto el producto) y enfoque continuo.
+  window.mejorarCamara = async l => {
+    try {
+      const cap = l.getRunningTrackCapabilities ? l.getRunningTrackCapabilities() : {};
+      const adv = {};
+      if (cap.zoom && cap.zoom.max >= 1.5) adv.zoom = Math.min(2, cap.zoom.max);
+      if (cap.focusMode && cap.focusMode.indexOf('continuous') >= 0) adv.focusMode = 'continuous';
+      if (Object.keys(adv).length) await l.applyVideoConstraints({ advanced: [adv] });
+    } catch (e) {}
+  };
+  // El audio en iPhone solo se habilita tras un toque: lo despertamos con el primer toque en la página.
+  document.addEventListener('touchstart', () => { try { const A = window.AudioContext || window.webkitAudioContext; if (A && !window._ctxPitido) window._ctxPitido = new A(); if (window._ctxPitido) window._ctxPitido.resume(); } catch (e) {} }, { once: true });
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jsbarcode/3.11.6/JsBarcode.all.min.js"></script>
 <style>
@@ -603,7 +635,8 @@
     lector = new Html5Qrcode('lector', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128], verbose: false, experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
     try {
       await lector.start({ facingMode: 'environment' }, window.OPCIONES_LECTOR,
-        codigo => { if (navigator.vibrate) navigator.vibrate(80); detenerLector(); procesarCodigo(codigo); }, () => {});
+        codigo => { if (!window.codigoValido(codigo)) return; window.pitido(); detenerLector(); procesarCodigo(codigo); }, () => {});
+      window.mejorarCamara(lector);
     } catch (e) {
       detenerLector();
       aviso('movMsg', 'error', 'No se pudo abrir la cámara. Dale permiso de cámara al navegador, o escribe el código a mano.');
@@ -691,7 +724,8 @@
     lectorP = new Html5Qrcode('lectorPrecio', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128], verbose: false, experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
     try {
       await lectorP.start({ facingMode: 'environment' }, window.OPCIONES_LECTOR,
-        cod => { if (navigator.vibrate) navigator.vibrate(80); detenerLectorPrecio(); buscarPrecio(cod); }, () => {});
+        cod => { if (!window.codigoValido(cod)) return; window.pitido(); detenerLectorPrecio(); buscarPrecio(cod); }, () => {});
+      window.mejorarCamara(lectorP);
     } catch (e) { detenerLectorPrecio(); aviso('precioMsg', 'error', 'No se pudo abrir la cámara. Dale permiso o escribe el código.'); }
   }
   function detenerLectorPrecio() {
@@ -1106,7 +1140,8 @@
     lectorC = new Html5Qrcode('lectorConteo', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128], verbose: false, experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
     try {
       await lectorC.start({ facingMode: 'environment' }, window.OPCIONES_LECTOR,
-        cod => { if (navigator.vibrate) navigator.vibrate(80); detenerLectorConteo(); enfocarConteo(cod); }, () => {});
+        cod => { if (!window.codigoValido(cod)) return; window.pitido(); detenerLectorConteo(); enfocarConteo(cod); }, () => {});
+      window.mejorarCamara(lectorC);
     } catch (e) { detenerLectorConteo(); aviso('conteoMsg', 'error', 'No se pudo abrir la cámara. Dale permiso o busca por nombre.'); }
   }
   function detenerLectorConteo() {
