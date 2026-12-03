@@ -48,6 +48,54 @@
       if (Object.keys(adv).length) await l.applyVideoConstraints({ advanced: [adv] });
     } catch (e) {}
   };
+  // Lector rápido: la cámara a resolución completa va directo al decodificador (sin achicar la imagen,
+  // que es lo que hacía fallar al iPhone con barras finas). Misma forma de uso que Html5Qrcode.
+  window.LectorRapido = class {
+    constructor(id) { this.el = document.getElementById(id); this.on = false; }
+    async start(_cam, _cfg, alLeer) {
+      const det = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'] });
+      this.stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+      const v = document.createElement('video');
+      v.setAttribute('playsinline', ''); v.setAttribute('muted', ''); v.muted = true; v.autoplay = true; v.srcObject = this.stream;
+      v.style.cssText = 'width:100%;display:block;border-radius:10px;background:#000';
+      const caja = document.createElement('div'); caja.style.cssText = 'position:relative';
+      const guia = document.createElement('div');
+      guia.style.cssText = 'position:absolute;left:5%;right:5%;top:25%;bottom:25%;border:3px solid rgba(255,255,255,.85);border-radius:10px;box-shadow:0 0 0 999px rgba(0,0,0,.25)';
+      guia.innerHTML = '<div style="position:absolute;left:0;right:0;top:50%;height:2px;background:#e30613"></div>';
+      caja.appendChild(v); caja.appendChild(guia); this.el.innerHTML = ''; this.el.appendChild(caja);
+      await v.play();
+      const track = this.stream.getVideoTracks()[0];
+      try { // zoom suave y enfoque continuo si la cámara lo permite
+        const cap = track.getCapabilities ? track.getCapabilities() : {}, adv = {};
+        if (cap.zoom && cap.zoom.max >= 1.5) adv.zoom = Math.min(2, cap.zoom.max);
+        if (cap.focusMode && cap.focusMode.indexOf('continuous') >= 0) adv.focusMode = 'continuous';
+        if (Object.keys(adv).length) await track.applyConstraints({ advanced: [adv] });
+      } catch (e) {}
+      // Se decodifica la franja central (la del recuadro) a resolución completa.
+      const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+      this.on = true;
+      const vuelta = async () => {
+        if (!this.on) return;
+        try {
+          if (v.videoWidth) {
+            const w = v.videoWidth, h = v.videoHeight, y = Math.floor(h * 0.2), alto = Math.floor(h * 0.6);
+            if (cv.width !== w || cv.height !== alto) { cv.width = w; cv.height = alto; }
+            cx.drawImage(v, 0, y, w, alto, 0, 0, w, alto);
+            const r = await det.detect(cv);
+            const ok = r.find(b => window.codigoValido(b.rawValue));
+            if (ok && this.on) { alLeer(ok.rawValue); return; }
+          }
+        } catch (e) {}
+        if (this.on) setTimeout(vuelta, 40);
+      };
+      vuelta();
+    }
+    stop() { this.on = false; if (this.stream) this.stream.getTracks().forEach(t => t.stop()); this.stream = null; if (this.el) this.el.innerHTML = ''; return Promise.resolve(); }
+    clear() {}
+  };
+  // Usa el lector rápido si hay decodificador (nativo o el cargado para iPhone); si no, el de siempre.
+  window.crearLector = (id, opciones) => ('BarcodeDetector' in window) ? new window.LectorRapido(id) : new Html5Qrcode(id, opciones);
   // El audio en iPhone solo se habilita tras un toque: lo despertamos con el primer toque en la página.
   document.addEventListener('touchstart', () => { try { const A = window.AudioContext || window.webkitAudioContext; if (A && !window._ctxPitido) window._ctxPitido = new A(); if (window._ctxPitido) window._ctxPitido.resume(); } catch (e) {} }, { once: true });
 </script>
@@ -632,7 +680,7 @@
     $('btnEscanear').textContent = 'Detener cámara';
     const F = Html5QrcodeSupportedFormats;
     await window.lectorListo;
-    lector = new Html5Qrcode('lector', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128], verbose: false, experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
+    lector = window.crearLector('lector', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128], verbose: false, experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
     try {
       await lector.start({ facingMode: 'environment' }, window.OPCIONES_LECTOR,
         codigo => { if (!window.codigoValido(codigo)) return; window.pitido(); detenerLector(); procesarCodigo(codigo); }, () => {});
@@ -721,7 +769,7 @@
     $('lectorPrecio').classList.remove('oculto'); $('btnEscanearPrecio').textContent = 'Detener cámara';
     const F = Html5QrcodeSupportedFormats;
     await window.lectorListo;
-    lectorP = new Html5Qrcode('lectorPrecio', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128], verbose: false, experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
+    lectorP = window.crearLector('lectorPrecio', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128], verbose: false, experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
     try {
       await lectorP.start({ facingMode: 'environment' }, window.OPCIONES_LECTOR,
         cod => { if (!window.codigoValido(cod)) return; window.pitido(); detenerLectorPrecio(); buscarPrecio(cod); }, () => {});
@@ -1137,7 +1185,7 @@
     $('lectorConteo').classList.remove('oculto'); $('btnEscanearConteo').textContent = 'Detener cámara';
     const F = Html5QrcodeSupportedFormats;
     await window.lectorListo;
-    lectorC = new Html5Qrcode('lectorConteo', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128], verbose: false, experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
+    lectorC = window.crearLector('lectorConteo', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128], verbose: false, experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
     try {
       await lectorC.start({ facingMode: 'environment' }, window.OPCIONES_LECTOR,
         cod => { if (!window.codigoValido(cod)) return; window.pitido(); detenerLectorConteo(); enfocarConteo(cod); }, () => {});
