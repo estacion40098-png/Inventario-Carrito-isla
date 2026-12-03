@@ -8,6 +8,17 @@
 <meta name="apple-mobile-web-app-title" content="Carrito Pronto">
 <title>Gestión Carrito Pronto</title>
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script>
+  // iPhone (Safari) no trae lector de códigos propio: cargamos uno más preciso (zxing-wasm) que html5-qrcode usa por dentro.
+  window.lectorListo = ('BarcodeDetector' in window) ? Promise.resolve()
+    : import('https://cdn.jsdelivr.net/npm/barcode-detector@3.2.3/polyfill/+esm').catch(() => {});
+  // Cámara en alta resolución y enfoque continuo: las barras finas se leen mucho mejor.
+  window.OPCIONES_LECTOR = {
+    fps: 15,
+    qrbox: (w, h) => ({ width: Math.floor(w * 0.9), height: Math.floor(Math.min(h, w) * 0.5) }),
+    videoConstraints: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 }, advanced: [{ focusMode: 'continuous' }] }
+  };
+</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jsbarcode/3.11.6/JsBarcode.all.min.js"></script>
 <style>
   :root { --rojo:#e30613; --rojo2:#fdeceb; --error:#b00020; --verde:#2e7d32; --gris:#666; --borde:#d6dbe4; --fondo:#f4f6fa; }
@@ -588,9 +599,10 @@
     $('lector').classList.remove('oculto');
     $('btnEscanear').textContent = 'Detener cámara';
     const F = Html5QrcodeSupportedFormats;
-    lector = new Html5Qrcode('lector', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128], verbose: false });
+    await window.lectorListo;
+    lector = new Html5Qrcode('lector', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128], verbose: false, experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
     try {
-      await lector.start({ facingMode: 'environment' }, { fps: 10, qrbox: (w, h) => ({ width: Math.floor(w * 0.85), height: Math.floor(Math.min(h, w) * 0.45) }) },
+      await lector.start({ facingMode: 'environment' }, window.OPCIONES_LECTOR,
         codigo => { if (navigator.vibrate) navigator.vibrate(80); detenerLector(); procesarCodigo(codigo); }, () => {});
     } catch (e) {
       detenerLector();
@@ -675,9 +687,10 @@
     if (typeof Html5Qrcode === 'undefined') return aviso('precioMsg', 'error', 'No cargó el lector de códigos. Escribe el código o el nombre.');
     $('lectorPrecio').classList.remove('oculto'); $('btnEscanearPrecio').textContent = 'Detener cámara';
     const F = Html5QrcodeSupportedFormats;
-    lectorP = new Html5Qrcode('lectorPrecio', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128], verbose: false });
+    await window.lectorListo;
+    lectorP = new Html5Qrcode('lectorPrecio', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128], verbose: false, experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
     try {
-      await lectorP.start({ facingMode: 'environment' }, { fps: 10, qrbox: (w, h) => ({ width: Math.floor(w * 0.85), height: Math.floor(Math.min(h, w) * 0.45) }) },
+      await lectorP.start({ facingMode: 'environment' }, window.OPCIONES_LECTOR,
         cod => { if (navigator.vibrate) navigator.vibrate(80); detenerLectorPrecio(); buscarPrecio(cod); }, () => {});
     } catch (e) { detenerLectorPrecio(); aviso('precioMsg', 'error', 'No se pudo abrir la cámara. Dale permiso o escribe el código.'); }
   }
@@ -1089,9 +1102,10 @@
     if (typeof Html5Qrcode === 'undefined') return aviso('conteoMsg', 'error', 'No cargó el lector de códigos. Busca el producto por nombre.');
     $('lectorConteo').classList.remove('oculto'); $('btnEscanearConteo').textContent = 'Detener cámara';
     const F = Html5QrcodeSupportedFormats;
-    lectorC = new Html5Qrcode('lectorConteo', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128], verbose: false });
+    await window.lectorListo;
+    lectorC = new Html5Qrcode('lectorConteo', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128], verbose: false, experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
     try {
-      await lectorC.start({ facingMode: 'environment' }, { fps: 10, qrbox: (w, h) => ({ width: Math.floor(w * 0.85), height: Math.floor(Math.min(h, w) * 0.45) }) },
+      await lectorC.start({ facingMode: 'environment' }, window.OPCIONES_LECTOR,
         cod => { if (navigator.vibrate) navigator.vibrate(80); detenerLectorConteo(); enfocarConteo(cod); }, () => {});
     } catch (e) { detenerLectorConteo(); aviso('conteoMsg', 'error', 'No se pudo abrir la cámara. Dale permiso o busca por nombre.'); }
   }
