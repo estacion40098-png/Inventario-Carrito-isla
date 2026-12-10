@@ -260,6 +260,11 @@
       <input id="tkFecha" type="date" class="oculto">
       <div id="tkResumen"></div>
       <ul class="lista" id="tkLista"></ul>
+      <div style="margin-top:12px">
+        <select id="tkVendedor" class="oculto"></select>
+        <button class="btn" type="button" id="btnCierre">🧾 Comprobante de cierre</button>
+      </div>
+      <div id="cierreRes"></div>
     </div>
   </section>
 
@@ -698,8 +703,11 @@
   $('btnEscanear').addEventListener('click', () => lector ? detenerLector() : iniciarLector());
 
   // ---------- búsqueda ----------
+  // Códigos nuevos de fábrica para un producto que ya existe (mismo producto, otra etiqueta).
+  const EAN_ALTERNOS = { '90496325': '90474507' }; // Red Bull Zero 250 ml, lata nueva
+  const eanReal = c => EAN_ALTERNOS[String(c).trim().replace(/^0+/, '')] || String(c).trim();
   async function procesarCodigo(cod, reintento) {
-    cod = String(cod).trim();
+    cod = eanReal(cod);
     $('codManual').value = ''; $('sugerencias').innerHTML = '';
     const p = catalogo.find(x => x.ean === cod || x.sku === cod ||
       (/^\d+$/.test(cod) && /^\d+$/.test(x.ean) && x.ean.replace(/^0+/, '') === cod.replace(/^0+/, '')));
@@ -741,7 +749,7 @@
     $('precioRes').innerHTML = html; $('precioRes').classList.remove('oculto');
   }
   async function buscarPrecio(txt, reintento) {
-    txt = String(txt).trim(); if (!txt) return;
+    txt = eanReal(txt); if (!txt) return;
     const p = catalogo.find(x => mismoCodigo(String(x.ean || ''), txt) || mismoCodigo(String(x.sku), txt));
     if (p) { $('precioBuscar').value = ''; return mostrarPrecio(p); }
     if (/^\d{6,}$/.test(txt)) {
@@ -868,6 +876,13 @@
     if (admin && !$('tkFecha').value) $('tkFecha').value = new Date().toLocaleDateString('sv-SE');
     try {
       const j = await llamar('tickets', { fecha: $('tkFecha').value });
+      ultimosTk = j; $('cierreRes').innerHTML = '';
+      // Administrador: elige de qué vendedor sacar el comprobante
+      const vend = {}; j.tickets.forEach(t => { if (t.vendedor) vend[t.rut || t.vendedor] = t.vendedor; });
+      const previo = $('tkVendedor').value;
+      $('tkVendedor').innerHTML = Object.keys(vend).map(k => '<option value="' + esc(k) + '">' + esc(vend[k]) + '</option>').join('');
+      if (previo && vend[previo]) $('tkVendedor').value = previo;
+      $('tkVendedor').classList.toggle('oculto', !j.admin || !Object.keys(vend).length);
       $('tkTitulo').textContent = j.admin ? 'Todos los tickets del día' : 'Mis tickets de hoy';
       $('tkResumen').innerHTML = '<div class="aviso info">' + (j.vigentes != null ? j.vigentes : j.tickets.length) + ' tickets · ' + pesos(j.total) + ' · ' + j.conBoleta + ' con boleta de Fuel</div>';
       $('tkLista').innerHTML = j.tickets.length ? j.tickets.map(t => t.anulado ? '<li style="opacity:.55"><div><s><b>N° ' + esc(t.numero) + '</b> · ' +
@@ -882,6 +897,65 @@
     } catch (e) { $('tkResumen').innerHTML = '<div class="aviso error">' + esc(e.message) + '</div>'; }
   }
   $('tkFecha').addEventListener('change', cargarTickets);
+  // ---------- comprobante de cierre del vendedor ----------
+  let ultimosTk = null;
+  $('btnCierre').addEventListener('click', () => {
+    const j = ultimosTk; if (!j) return;
+    const clave = j.admin ? $('tkVendedor').value : null;
+    const mios = j.tickets.filter(t => !clave || (t.rut || t.vendedor) === clave).slice().reverse(); // del más antiguo al último
+    if (!mios.length) { $('cierreRes').innerHTML = '<div class="aviso info">No hay tickets para el comprobante.</div>'; return; }
+    const vig = mios.filter(t => !t.anulado), anul = mios.filter(t => t.anulado);
+    const nombre = (vig[0] || mios[0]).vendedor || (yo && yo.nombre) || '';
+    const hora = d => new Date(d).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
+    const total = vig.reduce((a, t) => a + (Number(t.total) || 0), 0);
+    const conB = vig.filter(t => t.boleta), sinB = vig.filter(t => !t.boleta);
+    const pagos = {}; conB.forEach(t => { const k = t.pago || 'Sin dato aún'; (pagos[k] = pagos[k] || { n: 0, m: 0 }); pagos[k].n++; pagos[k].m += Number(t.montoBoleta || t.total) || 0; });
+    const montoFuel = conB.reduce((a, t) => a + (Number(t.montoBoleta || t.total) || 0), 0);
+    const difer = montoFuel - conB.reduce((a, t) => a + (Number(t.total) || 0), 0);
+    const prods = {};
+    vig.forEach(t => String(t.detalle).split('\n').forEach(l => {
+      const m = /^\s*(\d+)\s*x\s*(.+?)\s*\$?\s*(\d+)?\s*$/i.exec(l); if (!m) return;
+      const n = m[2].replace(/\s*\(.*\)\s*$/, '').trim(); prods[n] = (prods[n] || 0) + Number(m[1]);
+    }));
+    const dia = new Date(vig.length ? vig[0].fecha : mios[0].fecha);
+    const codigo = 'C-' + dia.toLocaleDateString('sv-SE').replace(/-/g, '') + '-' + String(nombre).split(' ')[0].toUpperCase();
+    const fila = (a, b, fuerte) => '<div class="fila" style="padding:3px 0' + (fuerte ? ';font-weight:700;font-size:17px' : '') + '"><span>' + a + '</span><span>' + b + '</span></div>';
+    const efectivo = Object.keys(pagos).filter(k => /efectivo/i.test(k)).reduce((a, k) => a + pagos[k].m, 0);
+    let html = '<div id="comprobante" style="border:2px solid #e30613;border-radius:14px;padding:14px;margin-top:12px;background:#fff">' +
+      '<div style="text-align:center"><div style="font-size:12px;color:#757575;letter-spacing:1px">COMPROBANTE DE CIERRE</div>' +
+      '<div style="font-size:20px;font-weight:800">' + esc(nombre) + '</div>' +
+      '<div class="sub">' + dia.toLocaleDateString('es-CL', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' }) +
+      (vig.length ? ' · ' + hora(vig[0].fecha) + ' a ' + hora(vig[vig.length - 1].fecha) : '') + '</div>' +
+      '<div style="font-size:34px;font-weight:800;color:#e30613;margin:8px 0">' + pesos(total) + '</div>' +
+      '<div class="sub">' + vig.length + ' tickets · ' + conB.length + ' con boleta' + (sinB.length ? ' · <b style="color:#c62828">' + sinB.length + ' sin boleta</b>' : ' ✓') + '</div></div>' +
+      '<hr style="border:none;border-top:1px dashed #ccc;margin:12px 0">' +
+      '<div style="font-weight:700;margin-bottom:4px">💰 Forma de pago (Fuel)</div>' +
+      (Object.keys(pagos).length ? Object.keys(pagos).sort().map(k => fila(esc(k.charAt(0) + k.slice(1).toLowerCase()) + ' <span class="sub">(' + pagos[k].n + ')</span>', pesos(pagos[k].m))).join('') : '<div class="sub">Aún sin boletas.</div>') +
+      (efectivo ? fila('Efectivo a rendir', pesos(efectivo), true) : '') +
+      (difer ? '<div class="sub">Diferencia tickets vs Fuel: ' + pesos(difer) + '</div>' : '') +
+      '<hr style="border:none;border-top:1px dashed #ccc;margin:12px 0">' +
+      '<div style="font-weight:700;margin-bottom:4px">📦 Productos</div>' +
+      Object.keys(prods).sort((a, b) => prods[b] - prods[a]).map(k => fila(esc(k), prods[k] + ' u')).join('') +
+      (sinB.length || anul.length ? '<hr style="border:none;border-top:1px dashed #ccc;margin:12px 0"><div style="font-weight:700;margin-bottom:4px">⚠️ Para revisar</div>' : '') +
+      sinB.map(t => '<div class="sub" style="color:#c62828">N° ' + esc(t.numero) + ' · ' + hora(t.fecha) + ' · ' + pesos(t.total) + ' · sin boleta</div>').join('') +
+      anul.map(t => '<div class="sub">N° ' + esc(t.numero) + ' · eliminado</div>').join('') +
+      '<div class="sub" style="text-align:center;margin-top:12px">' + esc(codigo) + ' · generado ' + new Date().toLocaleString('es-CL', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) + '</div></div>' +
+      '<div class="noimprimir" style="display:flex;gap:8px;margin-top:8px"><button class="btn" type="button" id="btnCompartirCierre">📤 Compartir</button></div>';
+    $('cierreRes').innerHTML = html;
+    const texto = '🧾 *Cierre ' + nombre + '* · ' + dia.toLocaleDateString('es-CL') + '\n' +
+      'Total: *' + pesos(total) + '* (' + vig.length + ' tickets, ' + conB.length + ' con boleta)\n' +
+      Object.keys(pagos).sort().map(k => '• ' + k + ': ' + pesos(pagos[k].m)).join('\n') +
+      (efectivo ? '\n💵 Efectivo a rendir: *' + pesos(efectivo) + '*' : '') +
+      '\n\n📦 ' + Object.keys(prods).map(k => prods[k] + ' ' + k).join(' · ') +
+      (sinB.length ? '\n\n⚠️ Sin boleta: ' + sinB.map(t => 'N° ' + t.numero + ' (' + pesos(t.total) + ')').join(', ') : '') + '\n' + codigo;
+    $('btnCompartirCierre').addEventListener('click', async () => {
+      if (navigator.share) { try { await navigator.share({ text: texto }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+      window.open('https://wa.me/?text=' + encodeURIComponent(texto), '_blank');
+    });
+    $('comprobante').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  $('tkVendedor').addEventListener('change', () => { $('cierreRes').innerHTML = ''; });
+
   // Eliminar un ticket mal hecho (solo sin boleta): devuelve sus unidades al inventario.
   $('tkLista').addEventListener('click', async ev => {
     const b = ev.target.closest('.btnAnular');
@@ -994,7 +1068,7 @@
     filas.slice(1).forEach(r => {
       const cod = (r[iCod] || '').replace(/\s/g, ''); const c = parseFloat((r[iCant] || '').replace(',', '.'));
       if (!cod || !(c > 0)) return;
-      const p = catalogo.find(x => x.sku === cod || x.ean === cod);
+      const p = catalogo.find(x => x.sku === cod || x.ean === cod || x.ean === eanReal(cod));
       if (!p) { noEncontrados[cod] = (noEncontrados[cod] || 0) + c; return; }
       (suma[p.sku] = suma[p.sku] || { sku: p.sku, ean: p.ean, descripcion: p.descripcion, cantidad: 0 }).cantidad += c;
     });
@@ -1201,7 +1275,7 @@
     $('lectorConteo').classList.add('oculto'); $('btnEscanearConteo').textContent = '📷 Escanear producto';
   }
   function enfocarConteo(cod) {
-    cod = String(cod).trim();
+    cod = eanReal(cod);
     const p = saldos.find(x => x.ean === cod || x.sku === cod || (/^\d+$/.test(cod) && x.ean.replace(/^0+/, '') === cod.replace(/^0+/, '')));
     if (!p) return aviso('conteoMsg', 'error', 'El código ' + cod + ' no es un producto del carrito.');
     aviso('conteoMsg'); enfocado = p.sku; $('filtroConteo').value = ''; $('soloPacks').checked = false;
