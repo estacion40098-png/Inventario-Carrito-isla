@@ -704,7 +704,7 @@
 
   // ---------- búsqueda ----------
   // Códigos nuevos de fábrica para un producto que ya existe (mismo producto, otra etiqueta).
-  const EAN_ALTERNOS = { '90496325': '90474507' }; // Red Bull Zero 250 ml, lata nueva
+  const EAN_ALTERNOS = {}; // código alterno -> EAN del catálogo (mismo producto, otra etiqueta)
   const eanReal = c => EAN_ALTERNOS[String(c).trim().replace(/^0+/, '')] || String(c).trim();
   async function procesarCodigo(cod, reintento) {
     cod = eanReal(cod);
