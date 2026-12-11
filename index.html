@@ -520,7 +520,7 @@
     let j;
     try { j = await r.json(); } catch (e) { throw new Error('La planilla no respondió bien. Revisa la conexión.'); }
     if (j.salir) { cerrarSesion(); throw new Error(j.error); }
-    if (!j.ok) throw new Error(j.error || 'Error desconocido');
+    if (!j.ok) { const e = new Error(j.error || 'Error desconocido'); e.datos = j; throw e; }
     return j;
   }
 
@@ -1024,7 +1024,20 @@
     $('btnGuardar').disabled = true; aviso('movMsg', 'info', 'Guardando…');
     if (modo === 'TICKET') {
       try {
-        const j = await llamar('ticket', { lote, items: l.map(x => ({ sku: x.sku, cantidad: x.cantidad })) });
+        const items = l.map(x => ({ sku: x.sku, cantidad: x.cantidad }));
+        let j;
+        try { j = await llamar('ticket', { lote, items }); }
+        catch (e) {
+          const d = e.datos || {};
+          if (!d.duplicado) throw e;
+          // Ticket parecido de hace poco y sin boleta: ¿el cliente agregó algo? Se reemplaza para no descontar dos veces.
+          if (confirm('Hace poco hiciste el ticket N° ' + d.duplicado + ':\n' + d.detalleAnterior + '\n\n¿El cliente agregó o cambió algo?\nACEPTAR = borrar el N° ' + d.duplicado + ' y hacer este (recomendado)\nCANCELAR = es otra venta')) {
+            await llamar('anularTicket', { numero: d.duplicado });
+          } else if (!confirm('¿Seguro que es OTRA venta, con su propia boleta?')) {
+            aviso('movMsg', 'info', 'No se hizo el ticket. El pedido sigue aquí.'); $('btnGuardar').disabled = false; return;
+          }
+          j = await llamar('ticket', { lote, items, forzar: true });
+        }
         listas.TICKET = []; mem.set('listas', listas); mem.set('lote.TICKET', '');
         pintarLista(); aviso('movMsg', 'ok', '✓ Ticket N° ' + j.numero + ' listo. Muéstralo en caja.');
         mostrarTicket(j);
